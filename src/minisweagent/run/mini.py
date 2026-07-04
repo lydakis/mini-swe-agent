@@ -3,6 +3,7 @@
 """Run mini-SWE-agent in your local environment. This is the default executable `mini`."""
 # Read this first: https://mini-swe-agent.com/latest/usage/mini/  (usage)
 
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -63,9 +64,13 @@ def main(
     config_spec: list[str] = typer.Option([str(DEFAULT_CONFIG_FILE)], "-c", "--config", help=_CONFIG_SPEC_HELP_TEXT),
     output: Path | None = typer.Option(DEFAULT_OUTPUT_FILE, "-o", "--output", help="Output trajectory file"),
     exit_immediately: bool = typer.Option(False, "--exit-immediately", help="Exit immediately when the agent wants to finish instead of prompting.", rich_help_panel="Advanced"),
+    resume_from: Path | None = typer.Option(None, "--resume-from", help="Resume from a saved trajectory file", rich_help_panel="Advanced"),
+    resume_feedback: str | None = typer.Option(None, "--resume-feedback", help="Feedback to append before resuming", rich_help_panel="Advanced"),
 ) -> Any:
     # fmt: on
     configure_if_first_time()
+    resume_from = None if _is_typer_option_info(resume_from) else resume_from
+    resume_feedback = None if _is_typer_option_info(resume_feedback) else resume_feedback
 
     # Build the config from the command line arguments
     console.print(f"Building agent config from specs: [bold green]{config_spec}[/bold green]")
@@ -91,7 +96,7 @@ def main(
     })
     config = recursive_merge(*configs)
 
-    if (run_task := config.get("run", {}).get("task", UNSET)) is UNSET:
+    if (run_task := config.get("run", {}).get("task", UNSET)) is UNSET and not resume_from:
         console.print("[bold yellow]What do you want to do?")
         run_task = _multiline_prompt()
         console.print("[bold green]Got that, thanks![/bold green]")
@@ -99,10 +104,19 @@ def main(
     model = get_model(config=config.get("model", {}))
     env = get_environment(config.get("environment", {}), default_type="local")
     agent = get_agent(model, env, config.get("agent", {}), default_type="interactive")
-    agent.run(run_task)
+    if resume_from:
+        if resume_feedback is None:
+            raise typer.BadParameter("--resume-feedback is required with --resume-from")
+        agent.resume(json.loads(resume_from.read_text()), resume_feedback)
+    else:
+        agent.run(run_task)
     if (output_path := config.get("agent", {}).get("output_path")):
         console.print(f"Saved trajectory to [bold green]'{output_path}'[/bold green]")
     return agent
+
+
+def _is_typer_option_info(value: Any) -> bool:
+    return value.__class__.__name__ == "OptionInfo"
 
 
 if __name__ == "__main__":

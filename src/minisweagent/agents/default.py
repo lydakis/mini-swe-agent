@@ -93,6 +93,24 @@ class DefaultAgent:
             self.model.format_message(role="system", content=self._render_template(self.config.system_template)),
             self.model.format_message(role="user", content=self._render_template(self.config.instance_template)),
         )
+        return self._run_loop()
+
+    def resume(self, trajectory: dict, feedback: str, **kwargs) -> dict:
+        """Resume from a saved trajectory, append feedback, and continue until exit."""
+        self.extra_template_vars |= kwargs
+        self.messages = list(trajectory["messages"])
+        while self.messages and self.messages[-1].get("role") == "exit":
+            self.messages.pop()
+        if not self.messages:
+            msg = "Cannot resume an empty trajectory"
+            raise ValueError(msg)
+        stats = trajectory.get("info", {}).get("model_stats", {})
+        self.cost = float(stats.get("instance_cost") or 0.0)
+        self.n_calls = int(stats.get("api_calls") or 0)
+        self.add_messages(self.model.format_message(role="user", content=feedback))
+        return self._run_loop()
+
+    def _run_loop(self) -> dict:
         while True:
             try:
                 self.step()
